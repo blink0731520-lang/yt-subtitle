@@ -43,7 +43,7 @@ form{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px}
 .play:not(.on) #cap{display:none}
 .play #msg{order:2;min-height:var(--cap);padding:10px 16px;font-size:18px}
 .play #full{display:block}
-.play.on #msg,.play.on #url,.play.on #from,.play.on #to,.play.on #load{display:none}
+.play.on #msg,.play.on #url,.play.on #to,.play.on #load{display:none}
 .play.on form{position:absolute;right:0;bottom:0;padding:3px 12px;flex-wrap:nowrap}
 .play.on #diag{position:absolute;left:0;bottom:0;height:var(--bar);right:250px;justify-content:flex-start;flex-wrap:nowrap;padding:0 12px;overflow:hidden}
 .play.on #diag>*{flex:none}.play.on #d1{flex:0 1 auto}
@@ -52,100 +52,99 @@ form{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px}
 <body>
 <form id="form">
 <input id="url" aria-label="YouTube 連結" placeholder="貼上 YouTube 連結" autocomplete="off">
-<select id="from" aria-label="影片的語言"><option value="ko">影片說韓文</option><option value="en">影片說英文</option><option value="zh-Hant">影片說中文</option></select>
 <select id="to" aria-label="字幕的語言"><option value="zh-Hant">中文字幕</option><option value="en">英文字幕</option><option value="ko">韓文字幕</option></select>
 <button id="load">載入影片</button>
 <button id="start" type="button" disabled>開始字幕</button>
 <button id="full" type="button">全螢幕</button>
 </form>
-<div id="stage"><div id="intro"><h1>YouTube 即時翻譯字幕</h1><p>貼上影片或直播的連結，按「載入影片」，再按「開始字幕」。請用電腦版 Chrome。</p></div></div>
+<div id="stage"><div id="intro"><h1>YouTube 即時翻譯字幕</h1><p>貼上影片或直播的連結，按「載入影片」，再按「開始字幕」。韓文、英文、中文會自動分辨，不用切換。請用電腦版 Chrome。</p></div></div>
 <div id="cap" aria-live="polite"><p id="prev"></p><p id="now"></p><p id="src"></p></div>
 <p id="msg" role="status"></p>
 <div id="diag" hidden><label>影片聲音 <meter id="vol" min="0" max="1" value="0"></meter></label><span id="d1"></span><button id="mic" type="button">改用麥克風聽</button></div>
+<script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/cn2t.js"></script>
 <script>
 {
-const $=i=>document.getElementById(i),SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-const say=t=>$('msg').textContent=t;
-const LANG={ko:'ko-KR',en:'en-US','zh-Hant':'zh-TW'};
+const $=i=>document.getElementById(i),say=t=>$('msg').textContent=t;
+const NAME={ko:'韓文',en:'英文',zh:'中文'},TO={'zh-Hant':'zh',en:'en',ko:'ko'};
 const get=k=>{try{return localStorage.getItem(k)}catch{return null}},set=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
 const vid=s=>{s=s.trim();if(/^[\w-]{11}$/.test(s))return s;
   try{const u=new URL(/^https?:/.test(s)?s:'https://'+s),h=u.hostname.replace(/^(www|m|music)\./,'');let v='';
     if(h==='youtu.be')v=u.pathname.slice(1).split('/')[0];
     else if(h==='youtube.com')v=u.searchParams.get('v')||(u.pathname.match(/^\/(?:live|embed|shorts)\/([^/]+)/)||[])[1]||'';
     return /^[\w-]{11}$/.test(v)?v:''}catch{return''}};
+let conv=t=>t;try{conv=OpenCC.Converter({from:'cn',to:'twp'})}catch{}
 
-let useMic=false,ctx=null,timer=0,t1=0,loud=0,got=0;
-let tr=null,trKey='',on=false,stream=null,rec=null,quick=0;
-const key=()=>$('from').value+'>'+$('to').value;
-// 翻譯用 Chrome 內建的翻譯功能，第一次會下載語言包
-const prepare=async()=>{const k=key(),[a,b]=k.split('>');if(trKey===k&&tr)return tr;
-  if(a===b){tr={translate:async t=>t};trKey=k;return tr}
+// 翻譯：Chrome 內建，依照聽到的語言自動選
+const made={};
+const prepTr=async()=>{const to=$('to').value;
   if(!('Translator'in self))throw Error('no-translator');
-  const o={sourceLanguage:a,targetLanguage:b};
-  const made=await Translator.create({...o,monitor(m){m.addEventListener('downloadprogress',e=>say(`第一次使用，正在下載語言包 ${Math.round(e.loaded*100)}%`))}});
-  if(key()===k){tr=made;trKey=k}return made};
-const why=e=>e?.message==='no-translator'?'這個瀏覽器沒有內建翻譯。請用最新的電腦版 Chrome 開啟（網址要是 https 或 localhost）。':e?.name==='NotAllowedError'?'還需要你再按一次按鈕，才能下載語言包。':'翻譯語言包準備失敗，請再按一次，或更新 Chrome。';
+  await Promise.all(['ko','en','zh'].filter(l=>l!==TO[to]).map(async l=>{const k=l+to;if(made[k])return;
+    made[k]=await Translator.create({sourceLanguage:l,targetLanguage:to,monitor(m){m.addEventListener('downloadprogress',e=>{if(!asr)return;trMsg=`翻譯語言包 ${Math.round(e.loaded*100)}%`})}})}))};
+const translate=async(t,l)=>{const to=$('to').value;if(l===TO[to])return l==='zh'?conv(t):t;return made[l+to].translate(t)};
+
+let asr='',trOK=false,trMsg='',w=null,on=false,ctx=null,stream=null,useMic=false,timer=0,t1=0,loud=0,got=0,talk=0,slow=0;
+const ready=()=>{const ok=asr==='ok'&&trOK;$('start').disabled=!ok;if(ok&&!on)say('準備好了，按「開始字幕」。'+(gpu?'':' 這台電腦不能用顯示卡加速，字幕會比較慢，也比較不準。'));return ok};
+let gpu=true;
+const boot=()=>{if(w)return;asr='load';w=new Worker('worker.js',{type:'module'});
+  w.onerror=()=>{asr='';w=null;say('語音辨識載入失敗，請重新整理再試。')};
+  w.onmessage=({data:d})=>{
+    if(d.t==='load'&&asr==='load')say(`第一次使用，正在下載語音辨識模型 ${Math.round(d.a/1e6)} / ${Math.round(d.b/1e6)} MB，之後就不用再下載。`);
+    else if(d.t==='warm')say('正在啟動語音辨識…');
+    else if(d.t==='ready'){asr='ok';gpu=d.gpu;if(!ready()&&!trOK)say(trMsg||'正在準備翻譯…')}
+    else if(d.t==='fail'){asr='';w.terminate();w=null;say('語音辨識模型載入失敗，請確認網路後再按「載入影片」。')}
+    else if(!on)return;
+    else if(d.t==='talk')talk=Date.now();
+    else if(d.t==='slow')slow=Date.now();
+    else if(d.t==='err')console.warn(d.m);
+    else if(d.t==='text'&&d.text)heard(d.text,d.fin,d.lang,d.n)};
+  w.postMessage({t:'load'})};
 
 $('form').onsubmit=async ev=>{ev.preventDefault();const id=vid($('url').value);
   if(!id){say('這不像 YouTube 連結，請再檢查一次。');$('url').focus();return}
-  if(on)stop();
-  set('yt-url',$('url').value);
+  if(on)stop();set('yt-url',$('url').value);
   const f=document.createElement('iframe');f.title='YouTube 影片';f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';f.referrerPolicy='strict-origin-when-cross-origin';f.src='https://www.youtube.com/embed/'+id+'?autoplay=1&playsinline=1&fs=0';
-  $('stage').replaceChildren(f);document.body.classList.add('play');$('start').disabled=false;
-  if(location.protocol==='file:'){say('直接開檔案時 YouTube 會顯示錯誤 153。請把這個檔案放到網站空間再開。');return}
-  say('正在準備翻譯…');
-  try{await prepare();say('準備好了，按「開始字幕」。')}catch(e){say(why(e))}};
+  $('stage').replaceChildren(f);document.body.classList.add('play');
+  if(location.protocol==='file:'){say('直接開檔案不能用，請放到網站空間再開。');return}
+  if(phone){say(phoneMsg);return}
+  if(!w)say('正在準備…');boot();prep()};
+const prep=()=>{trOK=false;$('start').disabled=true;const to=$('to').value;prepTr().then(()=>{if($('to').value===to){trOK=true;ready()}},e=>{if($('to').value!==to)return;
+  asr==='ok'||(trMsg='');say(e?.message==='no-translator'?'這個瀏覽器沒有內建翻譯，請用最新的電腦版 Chrome 開啟。':e?.name==='NotAllowedError'?'請再按一次「載入影片」，繼續下載翻譯語言包。':'翻譯語言包準備失敗，請再按一次「載入影片」，或更新 Chrome。')})};
 
-// 一次只翻最新的一句暫定字幕；講完的句子依序翻
-let line=0,busy=false,pend=null;const finals=[];
+// 講完的句子依序翻；還在講的只翻最新的
+let busy=false,pend=null,shown=-1;const finals=[];
 const pump=async()=>{if(busy)return;busy=true;
   while(finals.length||pend){const j=finals.shift()||pend;if(j===pend)pend=null;
-    try{const t=await tr.translate(j.text);
-      if(j.fin){if(j.n===line-1&&!$('src').dataset.live){$('now').textContent=t}else $('prev').textContent=t;last=t}
-      else if(j.n===line){if(last&&$('prev').textContent!==last)$('prev').textContent=last;$('now').textContent=t}
-    }catch{say('有一句沒有翻譯成功。')}}
+    try{const t=await translate(j.text,j.lang);if(on&&j.n>=shown){shown=j.n;$('now').textContent=t;$('src').textContent=NAME[j.lang]+'：'+(j.lang==='zh'?conv(j.text):j.text)}}
+    catch(e){console.warn(e)}}
   busy=false};
-let last='';
-const heard=(text,fin)=>{text=text.trim();if(!text)return;got=Date.now();$('src').textContent=text;$('src').dataset.live=fin?'':'1';
-  if(fin){pend=null;finals.push({text,fin,n:line++})}else pend={text,n:line};
-  pump()};
+const heard=(text,fin,lang,n)=>{got=Date.now();const j={text,lang,n};if(fin){pend=null;finals.push(j);if(finals.length>3)finals.shift()}else pend=j;pump()};
 
-const listen=()=>{const r=rec=new SR(),t0=Date.now();r.lang=LANG[$('from').value];r.continuous=true;r.interimResults=true;
-  r.onresult=e=>{let live='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)heard(x[0].transcript,true);else live+=x[0].transcript}heard(live,false)};
-  r.onerror=e=>{if(e.error==='no-speech'||e.error==='aborted')return;stop();say(e.error==='network'?'語音辨識連線失敗，請再按一次「開始字幕」。':e.error==='not-allowed'?'語音辨識被擋住了，請在網址列左邊允許麥克風後再試。':'語音辨識停止了，請再按一次「開始字幕」。')};
-  r.onend=()=>{if(!on||rec!==r)return;quick=Date.now()-t0<1000?quick+1:0;if(quick>5){stop();say('語音辨識一直中斷，請再按一次「開始字幕」。');return}setTimeout(()=>{if(on&&rec===r)listen()},150)};
-  try{useMic?r.start():r.start(stream.getAudioTracks()[0])}catch{stop();say('這個 Chrome 不能直接辨識分頁的聲音，請更新到最新版。')}};
-// 顯示音量，並說明卡在哪一步
-const watch=()=>{t1=Date.now();loud=got=0;$('diag').hidden=false;$('mic').hidden=useMic;$('vol').parentElement.hidden=useMic;$('d1').textContent='正在聽…';
-  let an=null,buf;if(!useMic){ctx=new AudioContext();ctx.resume().catch(()=>{});an=ctx.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(an)}
-  timer=setInterval(()=>{if(an){an.getFloatTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v));$('vol').value=m;if(m>.01)loud=Date.now()}
-    const n=Date.now(),idle=n-Math.max(got,t1);
-    $('d1').textContent=got&&idle<12000?'有聽到說話':idle<12000?'正在聽…':useMic?'麥克風還沒聽到說話，請用喇叭播放並調大聲。':n-loud>5000?'沒有收到影片的聲音：請確認影片在播放、沒有靜音，分享時有開「分享分頁音訊」。':'有收到聲音，但聽不出說話。請確認語言選對、不是只有音樂，或改用麥克風。'},300)};
-const unwatch=()=>{clearInterval(timer);ctx?.close().catch(()=>{});ctx=null;$('diag').hidden=true};
-const stop=()=>{on=false;document.body.classList.remove('on');unwatch();try{rec?.stop()}catch{}stream?.getTracks().forEach(t=>t.stop());stream=null;$('start').textContent='開始字幕';$('start').classList.remove('on');$('from').disabled=$('to').disabled=false;say('字幕已停止。')};
+const watch=()=>{t1=Date.now();loud=got=talk=slow=0;$('diag').hidden=false;$('mic').hidden=useMic;$('vol').parentElement.firstChild.textContent=useMic?'麥克風 ':'影片聲音 ';
+  const an=ctx.createAnalyser(),buf=new Float32Array(1024);an.fftSize=1024;ctx.src.connect(an);
+  timer=setInterval(()=>{an.getFloatTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v));$('vol').value=m;const n=Date.now();if(m>.01)loud=n;
+    $('d1').textContent=n-slow<8000?'電腦跑不太動，有些句子會跳過。':n-Math.max(got,t1)<12000?(got?'自動分辨語言中':'正在聽…'):n-loud>5000?(useMic?'麥克風沒有收到聲音。':'沒有收到影片的聲音：請確認影片在播放、沒有靜音，分享時有開「分享分頁音訊」。'):'有聲音，但沒有聽到說話。'},300)};
+const stop=()=>{on=false;document.body.classList.remove('on');clearInterval(timer);$('diag').hidden=true;ctx?.close().catch(()=>{});ctx=null;stream?.getTracks().forEach(t=>t.stop());stream=null;w?.postMessage({t:'reset'});finals.length=0;pend=null;$('start').textContent='開始字幕';$('start').classList.remove('on');$('to').disabled=false;say('字幕已停止。')};
+const start=async()=>{$('start').disabled=true;
+  try{const A={echoCancellation:false,noiseSuppression:false,autoGainControl:useMic};let s;
+    say(useMic?'請允許使用麥克風。':'請選「這個分頁」，並確認有開啟「分享分頁音訊」。');
+    try{s=useMic?await navigator.mediaDevices.getUserMedia({audio:A}):await navigator.mediaDevices.getDisplayMedia({video:true,audio:{...A,suppressLocalAudioPlayback:false},preferCurrentTab:true,selfBrowserSurface:'include'})}
+    catch{say(useMic?'沒有麥克風權限，請在網址列左邊允許後再試。':'沒有取得分享權限。請再按一次「開始字幕」，選這個分頁並允許。');return}
+    if(!s.getAudioTracks().length){s.getTracks().forEach(t=>t.stop());say('沒有收到聲音。請再按一次，並開啟「分享分頁音訊」。');return}
+    stream=s;ctx=new AudioContext({sampleRate:16000});await ctx.audioWorklet.addModule('worklet.js');await ctx.resume();
+    ctx.src=ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks()));const node=new AudioWorkletNode(ctx,'chunks');ctx.src.connect(node);
+    w.postMessage({t:'reset'});node.port.onmessage=e=>w?.postMessage({t:'audio',x:e.data},[e.data.buffer]);
+    on=true;shown=-1;$('now').textContent=$('src').textContent='';s.getAudioTracks()[0].onended=()=>{if(on&&stream===s)stop()};
+    document.body.classList.add('on');$('start').textContent='停止字幕';$('start').classList.add('on');$('to').disabled=true;watch();
+  }catch(e){console.warn(e);stop();say('聲音處理啟動失敗，請再按一次「開始字幕」。')}finally{$('start').disabled=false}};
+$('start').onclick=()=>{if(on){stop();return}useMic=false;start()};
+$('mic').onclick=()=>{stop();useMic=true;start()};
 $('full').onclick=()=>{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>say('這裡不能全螢幕，可以按 F11。'))};
 document.onfullscreenchange=()=>$('full').textContent=document.fullscreenElement?'離開全螢幕':'全螢幕';
-$('mic').onclick=()=>{stop();useMic=true;$('start').click()};
-
-$('start').onclick=async()=>{if(on){stop();useMic=false;return}
-  if(!SR||(!useMic&&!navigator.mediaDevices?.getDisplayMedia)){say('這個瀏覽器不能取得影片的聲音。請用電腦版 Chrome 開啟。');return}
-  $('start').disabled=true;
-  try{
-    if(!tr||trKey!==key())await prepare();
-    if(!useMic){say('請選「這個分頁」，並確認有開啟「分享分頁音訊」。');
-    let s;try{s=await navigator.mediaDevices.getDisplayMedia({video:true,audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false},preferCurrentTab:true,selfBrowserSurface:'include'})}
-    catch{say('沒有取得分享權限。請再按一次「開始字幕」，選這個分頁並允許。');return}
-    if(!s.getAudioTracks().length){s.getTracks().forEach(t=>t.stop());say('沒有收到聲音。請再按一次，並開啟「分享分頁音訊」。');return}
-    stream=s}
-    on=true;quick=0;last='';for(const i of['prev','now','src'])$(i).textContent='';
-    if(stream)stream.getAudioTracks()[0].onended=()=>{if(on)stop()};
-    document.body.classList.add('on');$('start').textContent='停止字幕';$('start').classList.add('on');$('from').disabled=$('to').disabled=true;say(useMic?'正在用麥克風聽。請用喇叭播放影片，不要戴耳機。':'字幕進行中。');watch();listen();
-  }catch(e){say(why(e))}finally{$('start').disabled=false}};
-
-for(const i of['from','to']){const v=get('yt-'+i);if(v&&LANG[v])$(i).value=v;$(i).onchange=()=>{set('yt-'+i,$(i).value);if(!$('start').disabled)prepare().then(()=>say('準備好了，按「開始字幕」。'),e=>say(why(e)))}}
+const v=get('yt-to');if(TO[v])$('to').value=v;
+$('to').onchange=()=>{set('yt-to',$('to').value);if(w)prep()};
 $('url').value=get('yt-url')||'';
-if(/Android|iPhone|iPad/.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform)))say('手機和平板只能看影片，不能產生字幕。請用電腦版 Chrome 開啟這個網址。');
-else if(!SR||!('Translator'in self))say('這個瀏覽器不能產生翻譯字幕。請用最新的電腦版 Chrome 開啟。');
+const phone=/Android|iPhone|iPad/.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform)),phoneMsg='手機和平板只能看影片，不能產生字幕。請用電腦版 Chrome 開啟這個網址。';
+if(phone)say(phoneMsg);else if(!('Translator'in self))say('這個瀏覽器不能產生翻譯字幕。請用最新的電腦版 Chrome 開啟。');
 }
 </script>
 </body>
