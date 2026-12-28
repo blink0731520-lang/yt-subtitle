@@ -38,7 +38,7 @@ const recognise = async audio => {
 const JUNK = /amara\.org|字幕(由|by|提供|製作|制作)|請不吝點贊|请不吝点赞|MBC 뉴스|한글자막|자막 제공|subtitles by|^\W*$/i;
 const dedupe = t => {
   const num = u => /^[\d\s.,:%]+$/.test(u), gap = '[\\s,，、。.!！?？~…]*';
-  t = t.replace(/([^\d\s])\1{3,}/gu, '$1$1$1');
+  t = t.replace(/([^\d\s])\1{3,}/gu, '$1$1$1').replace(/(\d{1,3}[.,\s]+)\1{5,}/g, '$1');
   t = t.replace(new RegExp(`(.{2,40}?)(?:${gap}\\1){2,}`, 'gsu'), (m, u) => num(u) || /^(.)\1*$/u.test(u) ? m : u);
   return t.replace(new RegExp(`(.{6,80}?)(?:${gap}\\1)+`, 'gsu'), (m, u) => num(u) || /^(.)\1*$/u.test(u) ? m : u).trim();
 };
