@@ -31,6 +31,22 @@ form{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px}
 #msg{margin:0;padding:4px 16px 12px;text-align:center;color:#d5d6de;min-height:2.4em}
 #diag{display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:center;align-items:center;padding:0 16px 12px;font-size:14px;color:#d5d6de}
 #diag meter{width:120px;height:14px;vertical-align:middle}
+/* 載入影片後：影片最大化置頂，字幕緊貼正下方，控制列在最底 */
+#full{display:none}
+.play{--cap:clamp(92px,15dvh,150px);--bar:50px;overflow-x:hidden}
+.play #stage{flex:none;order:0;min-height:0;margin:0 auto;width:min(100vw,calc((100dvh - var(--cap) - var(--bar))*16/9));aspect-ratio:16/9;background:#000}
+.play #cap{order:1;flex:none;min-height:0;height:var(--cap);padding:4px 16px;justify-content:flex-start;overflow:hidden}
+.play #prev{display:none}
+.play #now{font-size:clamp(22px,4.4dvh,42px);line-height:1.25;max-height:2.5em;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.play #src{font-size:14px;margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.play form{order:3;padding:3px 16px}
+.play:not(.on) #cap{display:none}
+.play #msg{order:2;min-height:var(--cap);padding:10px 16px;font-size:18px}
+.play #full{display:block}
+.play.on #msg,.play.on #url,.play.on #from,.play.on #to,.play.on #load{display:none}
+.play.on form{position:absolute;right:0;bottom:0;padding:3px 12px;flex-wrap:nowrap}
+.play.on #diag{position:absolute;left:0;bottom:0;height:var(--bar);right:250px;justify-content:flex-start;flex-wrap:nowrap;padding:0 12px;overflow:hidden}
+.play.on #diag>*{flex:none}.play.on #d1{flex:0 1 auto}
 </style>
 </head>
 <body>
@@ -40,6 +56,7 @@ form{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px}
 <select id="to" aria-label="字幕的語言"><option value="zh-Hant">中文字幕</option><option value="en">英文字幕</option><option value="ko">韓文字幕</option></select>
 <button id="load">載入影片</button>
 <button id="start" type="button" disabled>開始字幕</button>
+<button id="full" type="button">全螢幕</button>
 </form>
 <div id="stage"><div id="intro"><h1>YouTube 即時翻譯字幕</h1><p>貼上影片或直播的連結，按「載入影片」，再按「開始字幕」。請用電腦版 Chrome。</p></div></div>
 <div id="cap" aria-live="polite"><p id="prev"></p><p id="now"></p><p id="src"></p></div>
@@ -73,8 +90,8 @@ $('form').onsubmit=async ev=>{ev.preventDefault();const id=vid($('url').value);
   if(!id){say('這不像 YouTube 連結，請再檢查一次。');$('url').focus();return}
   if(on)stop();
   set('yt-url',$('url').value);
-  const f=document.createElement('iframe');f.title='YouTube 影片';f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';f.referrerPolicy='strict-origin-when-cross-origin';f.src='https://www.youtube.com/embed/'+id+'?autoplay=1&playsinline=1';
-  $('stage').replaceChildren(f);$('start').disabled=false;
+  const f=document.createElement('iframe');f.title='YouTube 影片';f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';f.referrerPolicy='strict-origin-when-cross-origin';f.src='https://www.youtube.com/embed/'+id+'?autoplay=1&playsinline=1&fs=0';
+  $('stage').replaceChildren(f);document.body.classList.add('play');$('start').disabled=false;
   if(location.protocol==='file:'){say('直接開檔案時 YouTube 會顯示錯誤 153。請把這個檔案放到網站空間再開。');return}
   say('正在準備翻譯…');
   try{await prepare();say('準備好了，按「開始字幕」。')}catch(e){say(why(e))}};
@@ -105,7 +122,9 @@ const watch=()=>{t1=Date.now();loud=got=0;$('diag').hidden=false;$('mic').hidden
     const n=Date.now(),idle=n-Math.max(got,t1);
     $('d1').textContent=got&&idle<12000?'有聽到說話':idle<12000?'正在聽…':useMic?'麥克風還沒聽到說話，請用喇叭播放並調大聲。':n-loud>5000?'沒有收到影片的聲音：請確認影片在播放、沒有靜音，分享時有開「分享分頁音訊」。':'有收到聲音，但聽不出說話。請確認語言選對、不是只有音樂，或改用麥克風。'},300)};
 const unwatch=()=>{clearInterval(timer);ctx?.close().catch(()=>{});ctx=null;$('diag').hidden=true};
-const stop=()=>{on=false;unwatch();try{rec?.stop()}catch{}stream?.getTracks().forEach(t=>t.stop());stream=null;$('start').textContent='開始字幕';$('start').classList.remove('on');$('from').disabled=$('to').disabled=false;say('字幕已停止。')};
+const stop=()=>{on=false;document.body.classList.remove('on');unwatch();try{rec?.stop()}catch{}stream?.getTracks().forEach(t=>t.stop());stream=null;$('start').textContent='開始字幕';$('start').classList.remove('on');$('from').disabled=$('to').disabled=false;say('字幕已停止。')};
+$('full').onclick=()=>{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>say('這裡不能全螢幕，可以按 F11。'))};
+document.onfullscreenchange=()=>$('full').textContent=document.fullscreenElement?'離開全螢幕':'全螢幕';
 $('mic').onclick=()=>{stop();useMic=true;$('start').click()};
 
 $('start').onclick=async()=>{if(on){stop();useMic=false;return}
@@ -120,7 +139,7 @@ $('start').onclick=async()=>{if(on){stop();useMic=false;return}
     stream=s}
     on=true;quick=0;last='';for(const i of['prev','now','src'])$(i).textContent='';
     if(stream)stream.getAudioTracks()[0].onended=()=>{if(on)stop()};
-    $('start').textContent='停止字幕';$('start').classList.add('on');$('from').disabled=$('to').disabled=true;say(useMic?'正在用麥克風聽。請用喇叭播放影片，不要戴耳機。':'字幕進行中。');watch();listen();
+    document.body.classList.add('on');$('start').textContent='停止字幕';$('start').classList.add('on');$('from').disabled=$('to').disabled=true;say(useMic?'正在用麥克風聽。請用喇叭播放影片，不要戴耳機。':'字幕進行中。');watch();listen();
   }catch(e){say(why(e))}finally{$('start').disabled=false}};
 
 for(const i of['from','to']){const v=get('yt-'+i);if(v&&LANG[v])$(i).value=v;$(i).onchange=()=>{set('yt-'+i,$(i).value);if(!$('start').disabled)prepare().then(()=>say('準備好了，按「開始字幕」。'),e=>say(why(e)))}}
