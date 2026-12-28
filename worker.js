@@ -3,7 +3,7 @@ import { AutoModel, AutoProcessor, AutoTokenizer, WhisperForConditionalGeneratio
 env.allowLocalModels = false;
 const RATE = 16000, FRAME = 512, LANGS = ['ko', 'en', 'zh'];
 const sec = s => Math.round(s * RATE / FRAME);
-const PRE = sec(.35), HANG = sec(.45), MINLEN = sec(.3), MAX = sec(10), CUT = sec(6), STEP = sec(1);
+const PRE = sec(.35), HANG = sec(.45), MINLEN = sec(.3), MAX = sec(9), CUT = sec(5), STEP = sec(1);
 let vad, model, proc, tok, ids, gpu = false;
 
 const load = async () => {
@@ -22,7 +22,7 @@ const load = async () => {
   postMessage({ t: 'ready', gpu });
 };
 
-let lastLang = '';
+let lastLang = '', lastText = '', lastAt = 0;
 const recognise = async audio => {
   const inputs = await proc(audio), dur = audio.length / RATE;
   const sot = Number(model.generation_config.decoder_start_token_id);
@@ -36,13 +36,19 @@ const recognise = async audio => {
 };
 // Whisper 在音樂或雜音裡常見的幻聽，以及重複跳針
 const JUNK = /amara\.org|字幕(由|by|提供|製作|制作)|請不吝點贊|请不吝点赞|MBC 뉴스|한글자막|자막 제공|subtitles by|^\W*$/i;
-const clean = t => { t = t.replace(/�/g, '').trim(); t = t.replace(/(.{1,20}?)\1{4,}/gs, '$1$1'); return JUNK.test(t) ? '' : t };
+const dedupe = t => {
+  const num = u => /^[\d\s.,:%]+$/.test(u), gap = '[\\s,，、。.!！?？~…]*';
+  t = t.replace(/([^\d\s])\1{3,}/gu, '$1$1$1');
+  t = t.replace(new RegExp(`(.{2,40}?)(?:${gap}\\1){2,}`, 'gsu'), (m, u) => num(u) || /^(.)\1*$/u.test(u) ? m : u);
+  return t.replace(new RegExp(`(.{6,80}?)(?:${gap}\\1)+`, 'gsu'), (m, u) => num(u) || /^(.)\1*$/u.test(u) ? m : u).trim();
+};
+const clean = t => { t = dedupe(t.replace(/�/g, '').trim()); return JUNK.test(t) ? '' : t };
 
 // 切句
 const CTX = 64; // Silero 需要接上前一塊的結尾
 let ctx, state, ring, seg, probs, quiet, since, n = 0;
 const finals = []; let interim = null, busy = false, run = 0;
-const reset = () => { ctx = new Float32Array(CTX); state = new Tensor('float32', new Float32Array(256), [2, 1, 128]); ring = []; seg = null; probs = []; quiet = 0; since = 0; finals.length = 0; interim = null; lastLang = ''; run++ };
+const reset = () => { lastText = ''; ctx = new Float32Array(CTX); state = new Tensor('float32', new Float32Array(256), [2, 1, 128]); ring = []; seg = null; probs = []; quiet = 0; since = 0; finals.length = 0; interim = null; lastLang = ''; run++ };
 const sr = new Tensor('int64', [BigInt(RATE)], []);
 const join = f => { const a = new Float32Array(f.length * FRAME); f.forEach((x, i) => a.set(x, i * FRAME)); return a };
 const pump = async () => {
@@ -53,7 +59,7 @@ const pump = async () => {
     try {
       const { lang, text } = await recognise(join(j.f));
       if (r !== run) continue;
-      if (text && j.fin) lastLang = lang;
+      if (text && j.fin) { const same = text.length > 3 && text === lastText && Date.now() - lastAt < 6000; lastLang = lang; lastText = text; lastAt = Date.now(); if (same) continue }
       if (text || j.fin) postMessage({ t: 'text', lang, text, fin: j.fin, n: j.n });
     } catch (e) { postMessage({ t: 'err', m: String(e?.message || e) }) }
   }
